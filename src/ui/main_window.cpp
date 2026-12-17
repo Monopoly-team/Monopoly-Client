@@ -3,6 +3,9 @@
 
 
 #include <QMessageBox>
+#include <QInputDialog>
+#include <QUrlQuery>
+#include <QHostAddress>
 
 MainWindow::MainWindow(QWidget *parent)
     : QMainWindow(parent), serverController_(nullptr)
@@ -234,6 +237,34 @@ void MainWindow::joinGame()
         return;
     QString ip = menuWidget_->serverIp();
     clientController_->connectToServer(ip,7777);
+}
+
+void MainWindow::joinFromLink(const QUrl& url)
+{
+    const QUrlQuery query(url);
+    const QString host = query.queryItemValue(QStringLiteral("host"));
+    QHostAddress address;
+    bool validPort = false;
+    const auto port = query.queryItemValue(QStringLiteral("port")).toUShort(&validPort);
+    if (!url.isValid() || url.scheme() != QStringLiteral("tcpmonopoly") ||
+        url.host() != QStringLiteral("join") || !address.setAddress(host) ||
+        address.protocol() != QAbstractSocket::IPv4Protocol || !validPort || port == 0)
+    {
+        QMessageBox::warning(this, "Monopoly", "Некорректная ссылка на лобби.");
+        return;
+    }
+
+    while (!menuWidget_->hasNickname())
+    {
+        bool accepted = false;
+        const auto nickname = QInputDialog::getText(this, "Подключиться к лобби", "Никнейм:",
+                                                    QLineEdit::Normal, {}, &accepted).trimmed();
+        if (!accepted)
+            return;
+        menuWidget_->setNickname(nickname);
+    }
+
+    clientController_->connectToServer(address.toString(), port);
 }
 
 void MainWindow::openSettings()

@@ -2,15 +2,46 @@
 #include "network/network_message.hpp"
 #include "network_constants.hpp"
 #include "game/game_rules.hpp"
+#include "services/web_publisher.hpp"
 
 #include <QTimer>
 #include <QHostAddress>
 #include <QDebug>
+#include <QDateTime>
+#include <QNetworkInterface>
+#include <algorithm>
 #include <QJsonArray>
 #include <QRandomGenerator>
 
 namespace
 {
+
+QString configuredHost()
+{
+    const QString configured = qEnvironmentVariable("MONOPOLY_HOST_IP");
+    if (!configured.isEmpty())
+        return configured;
+
+    for (const auto& interface : QNetworkInterface::allInterfaces())
+    {
+        if (!(interface.flags() & QNetworkInterface::IsUp) ||
+            (interface.flags() & QNetworkInterface::IsLoopBack))
+            continue;
+
+        for (const auto& entry : interface.addressEntries())
+        {
+            if (entry.ip().protocol() == QAbstractSocket::IPv4Protocol && !entry.ip().isLinkLocal())
+                return entry.ip().toString();
+        }
+    }
+    return QStringLiteral("127.0.0.1");
+}
+
+QString hostTimestamp()
+{
+    const auto now = QDateTime::currentDateTime();
+    return now.toOffsetFromUtc(now.offsetFromUtc()).toString(Qt::ISODateWithMs);
+}
 
 QVector<QString> catAvatarPaths()
 {
@@ -32,6 +63,11 @@ TcpServerController::TcpServerController(QObject *parent)
     server_                 = new QTcpServer(this);
     startCountdownTimer_    = new QTimer(this);
     gameController_         = new GameController(this);
+    lobbyPublisher_ = new WebPublisher("MONOPOLY_LOBBY_URL", QStringLiteral("http://127.0.0.1:5171"), false, this);
+    journalPublisher_ = new WebPublisher("MONOPOLY_JOURNAL_URL", QStringLiteral("http://127.0.0.1:5172"), true, this);
+    lobbyHeartbeat_ = new QTimer(this);
+    lobbyHeartbeat_->setInterval(5000);
+    connect(lobbyHeartbeat_, &QTimer::timeout, this, &TcpServerController::publishLobby);
 
     connect(startCountdownTimer_, &QTimer::timeout, this, &TcpServerController::onCountdownTick);
     connect(server_, &QTcpServer::newConnection, this, &TcpServerController::onNewConnection);
@@ -55,6 +91,15 @@ bool TcpServerController::startServer(quint16 port)
         qDebug() << "[Server] start failed" << server_->errorString();
         return false;
     }
+    delete gameController_;
+    gameController_ = new GameController(this);
+    nextPlayerId_ = 1;
+    auctionTimer_->stop();
+    auction_.reset();
+    clearPendingPurchaseOffer();
+    sessionId_ = QUuid::createUuid();
+    advertisedHost_ = configuredHost();
+    lobbyHeartbeat_->start();
     qDebug() << "[Server] started on port " << port;
     return true;
 }
@@ -102,6 +147,7 @@ void TcpServerController::onDisconnect()
         if (players_.isEmpty())
         {
             qDebug() << "[Server] No players left. Closing game server.";
+            closeWebLobby();
 
             gameStarted_ = false;
             countdownActive_ = false;
@@ -373,6 +419,41 @@ void TcpServerController::broadcastLobbyUpdate()
             payload
         );
     broadcastToPlayers(message);
+    publishLobby();
+}
+
+QJsonArray TcpServerController::playerNames() const
+{
+    auto players = players_.values();
+    std::sort(players.begin(), players.end(), [](const ServerPlayer& first, const ServerPlayer& second) {
+        return first.id < second.id;
+    });
+
+    QJsonArray names;
+    for (const auto& player : players)
+        names.append(player.nickname.left(100));
+    return names;
+}
+
+void TcpServerController::publishLobby()
+{
+    if (gameStarted_ || !server_->isListening() || players_.isEmpty())
+        return;
+
+    lobbyPublisher_->put(QStringLiteral("/api/lobbies/") + sessionId_.toString(QUuid::WithoutBraces), {
+        {"host", advertisedHost_},
+        {"port", server_->serverPort()},
+        {"players", playerNames()}
+    });
+}
+
+void TcpServerController::closeWebLobby()
+{
+    if (!lobbyHeartbeat_->isActive())
+        return;
+
+    lobbyHeartbeat_->stop();
+    lobbyPublisher_->remove(QStringLiteral("/api/lobbies/") + sessionId_.toString(QUuid::WithoutBraces));
 }
 
 void TcpServerController::sendLobbyPlayersToAdmin()
@@ -443,28 +524,17 @@ void TcpServerController::handleAdminAction(QTcpSocket* senderSocket, const QJso
     if (action.isEmpty() || playerId == 0)
         return;
 
+    const Player* target = gameController_->gameState().playerById(playerId);
+    const QString playerName = target ? target->nickname : QStringLiteral("#%1").arg(playerId);
+    const bool success = gameController_->applyAdminAction(action, playerId, amount, balance, reason);
+    publishAdminAction(action, playerId, playerName, amount, balance, reason, success);
+
     if (action == "kick" && playerId == 1)
     {
-        gameController_->applyAdminAction(
-            action,
-            playerId,
-            amount,
-            balance,
-            reason
-            );
-
         broadcastGameUpdate();
         shutdownGame("host_kicked");
         return;
     }
-
-    const bool success = gameController_->applyAdminAction(
-        action,
-        playerId,
-        amount,
-        balance,
-        reason
-        );
 
     if (!success)
     {
@@ -500,6 +570,28 @@ void TcpServerController::handleAdminAction(QTcpSocket* senderSocket, const QJso
     broadcastGameUpdate();
 }
 
+void TcpServerController::publishAdminAction(const QString& action, quint16 playerId, const QString& playerName,
+                                              int amount, int balance, const QString& reason, bool applied)
+{
+    if (!gameStarted_ || (action != "fine" && action != "bonus" && action != "set_balance" && action != "kick"))
+        return;
+
+    const auto matchId = sessionId_.toString(QUuid::WithoutBraces);
+    const auto actionId = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    QJsonObject payload = {
+        {"executedAt", hostTimestamp()},
+        {"playerId", playerId},
+        {"playerName", playerName.left(100)},
+        {"action", action},
+        {"reason", reason.left(1000)},
+        {"applied", applied}
+    };
+    if (action != "kick")
+        payload["amount"] = qMax(0, action == "set_balance" ? balance : amount);
+
+    journalPublisher_->put(QStringLiteral("/api/matches/%1/actions/%2").arg(matchId, actionId), payload);
+}
+
 QTcpSocket* TcpServerController::socketByPlayerId(quint16 playerId) const
 {
     for (auto it = players_.cbegin(); it != players_.cend(); ++it) {
@@ -523,6 +615,11 @@ void TcpServerController::startGame()
     }
 
     gameStarted_ = true;
+    closeWebLobby();
+    journalPublisher_->put(QStringLiteral("/api/matches/") + sessionId_.toString(QUuid::WithoutBraces), {
+        {"startedAt", hostTimestamp()},
+        {"players", playerNames()}
+    });
 
     qDebug() << "[Server] Starting game";
 
@@ -819,6 +916,7 @@ void TcpServerController::handlePlayerAction(QTcpSocket* senderSocket, const QJs
 
 void TcpServerController::shutdownGame(const QString& reason)
 {
+    closeWebLobby();
     if (auctionTimer_)
         auctionTimer_->stop();
 

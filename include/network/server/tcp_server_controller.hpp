@@ -7,8 +7,11 @@
 #include <QTcpSocket>
 #include <QTimer>
 #include <QVector>
+#include <QUuid>
 
 #include "game/game_controller.hpp"
+
+class WebPublisher;
 
 struct ServerPlayer
 {
@@ -79,6 +82,11 @@ private:
     void sendToAdmin(const QJsonObject& message);
 
     void broadcastLobbyUpdate();
+    void publishLobby();
+    void closeWebLobby();
+    QJsonArray playerNames() const;
+    void publishAdminAction(const QString& action, quint16 playerId, const QString& playerName,
+                            int amount, int balance, const QString& reason, bool applied);
     void sendLobbyPlayersToAdmin();
 
     void broadcastGameState();
@@ -119,6 +127,11 @@ private:
     bool gameStarted_ = false;
 
     GameController* gameController_ = nullptr;
+    WebPublisher* lobbyPublisher_ = nullptr;
+    WebPublisher* journalPublisher_ = nullptr;
+    QTimer* lobbyHeartbeat_ = nullptr;
+    QUuid sessionId_;
+    QString advertisedHost_;
 
     QTimer* auctionTimer_ = nullptr;
     AuctionState auction_;

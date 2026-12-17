@@ -1,5 +1,9 @@
 #include "menu_widget.hpp"
 
+#include <QDesktopServices>
+#include <QMessageBox>
+#include <QUrl>
+
 MenuWidget::MenuWidget(QWidget *parent)
     : CenterCardWidget(parent)
 {
@@ -43,6 +47,10 @@ MenuWidget::MenuWidget(QWidget *parent)
     buttonsLayout_->addWidget(createButton_);
     buttonsLayout_->addWidget(joinButton_);
 
+    auto* lobbiesButton = new QPushButton(tr("Открыть список лобби"), card_);
+    lobbiesButton->setObjectName("loginButton");
+    lobbiesButton->setFixedSize(420, 56);
+    lobbiesButton->setCursor(Qt::PointingHandCursor);
 
     cardLayout_->addStretch();
     cardLayout_->addWidget(menuLabel_,0,Qt::AlignTop);
@@ -51,6 +59,7 @@ MenuWidget::MenuWidget(QWidget *parent)
     cardLayout_->addWidget(ipEdit_);
     cardLayout_->addSpacing(70);
     cardLayout_->addLayout(buttonsLayout_);
+    cardLayout_->addWidget(lobbiesButton, 0, Qt::AlignHCenter);
     cardLayout_->addStretch();
 
     connect(nameEdit_, &QLineEdit::textChanged, this, [this]() {
@@ -58,6 +67,16 @@ MenuWidget::MenuWidget(QWidget *parent)
     });
     connect(createButton_, &QPushButton::clicked, this, &MenuWidget::createGameRequested);
     connect(joinButton_,   &QPushButton::clicked, this, &MenuWidget::joinGameRequested);
+    connect(lobbiesButton, &QPushButton::clicked, this, [this] {
+        const QUrl url(qEnvironmentVariable("MONOPOLY_LOBBY_URL", QStringLiteral("http://127.0.0.1:5171")),
+                       QUrl::StrictMode);
+        if (!url.isValid() || url.host().isEmpty() ||
+            (url.scheme() != QStringLiteral("http") && url.scheme() != QStringLiteral("https")) ||
+            !QDesktopServices::openUrl(url))
+        {
+            QMessageBox::warning(this, tr("Список лобби"), tr("Не удалось открыть сайт со списком лобби."));
+        }
+    });
 }
 
 MenuWidget::~MenuWidget() = default;
@@ -70,6 +89,11 @@ QString MenuWidget::serverIp() const
 QString MenuWidget::nickname() const
 {
     return nameEdit_->text().trimmed();
+}
+
+void MenuWidget::setNickname(const QString& nickname)
+{
+    nameEdit_->setText(nickname);
 }
 
 QPushButton *MenuWidget::createButton() const

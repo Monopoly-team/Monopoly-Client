@@ -20,6 +20,7 @@ public:
     ~MenuWidget() override;
     QString serverIp() const;
     QString nickname() const;
+    void setNickname(const QString& nickname);
 
     QPushButton *createButton() const;
     QPushButton *joinButton() const;
