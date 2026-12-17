@@ -2,6 +2,7 @@
 
 #include <QMainWindow>
 #include <QStackedWidget>
+#include <QUrl>
 
 #include "login_widget.hpp"
 #include "lobby_widget.hpp"
@@ -62,6 +63,7 @@ protected:
 public:
     explicit MainWindow(QWidget *parent = nullptr);
     ~MainWindow() override;
+    void joinFromLink(const QUrl& url);
 private:
     int lastLobbyPlayersCount_ = 0;
 

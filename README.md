@@ -161,13 +161,15 @@ TCPMonopoly
 ### Требования
 
 - CMake 3.20+
-- Qt 6.11.1
-- Компилятор с поддержкой C++17
+- Ninja для команд ниже.
+- Qt 6 с модулями Widgets, Network, SVG, Multimedia и Test.
+- Компилятор с поддержкой C++17. На Windows сборка проверена с Qt 6.12 и MinGW UCRT64.
+- Для локального каталога лобби — .NET SDK 10 и репозиторий `Monopoly-Admin` в соседней папке. CMake соберёт и положит сайт рядом с игрой.
 
 ### Сборка через CMake
 
 ```bash
-cmake -S . -B build
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build
 ```
 
@@ -180,16 +182,17 @@ cmake --build build
 После сборки запустить исполняемый файл:
 
 ```bash
-./TCPMonopoly
+./build/TCPMonopoly
 ```
 
 На Windows путь может выглядеть так:
 
 ```bash
-build/Desktop_Qt_6_11_1_MinGW_64_bit-Debug/TCPMonopoly.exe
+.\build\TCPMonopoly.exe
 ```
 
 В приложении можно создать игру или подключиться к серверу по IP.
+Если сайт собран вместе с игрой, при запуске автоматически поднимается каталог на `http://127.0.0.1:5171`. Он открывается кнопкой «Открыть список лобби».
 
 По умолчанию сервер использует TCP-порт:
 

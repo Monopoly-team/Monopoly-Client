@@ -55,6 +55,24 @@ target_link_libraries(${PROJECT_NAME} PRIVATE
     Qt6::Multimedia
 )
 
+set(MONOPOLY_LOBBY_WEB_PROJECT
+    "${CMAKE_CURRENT_SOURCE_DIR}/../Monopoly-Admin/Monopoly.Lobby.Web/Monopoly.Lobby.Web.csproj"
+    CACHE FILEPATH "Razor Pages project to stage alongside the game")
+option(MONOPOLY_STAGE_LOBBY_WEB "Publish the lobby website when building the game" ON)
+if(MONOPOLY_STAGE_LOBBY_WEB AND EXISTS "${MONOPOLY_LOBBY_WEB_PROJECT}")
+    find_program(MONOPOLY_DOTNET_EXECUTABLE dotnet REQUIRED)
+    set(MONOPOLY_LOBBY_OUTPUT "${CMAKE_CURRENT_BINARY_DIR}")
+    if(CMAKE_CONFIGURATION_TYPES)
+        string(APPEND MONOPOLY_LOBBY_OUTPUT "/$<CONFIG>")
+    endif()
+    add_custom_target(MonopolyLobbyWeb
+        COMMAND "${MONOPOLY_DOTNET_EXECUTABLE}" publish "${MONOPOLY_LOBBY_WEB_PROJECT}"
+                --output "${MONOPOLY_LOBBY_OUTPUT}/LobbyWeb"
+        VERBATIM
+    )
+    add_dependencies(${PROJECT_NAME} MonopolyLobbyWeb)
+endif()
+
 enable_testing()
 
 add_executable(TCPMonopolyRegressionTests
